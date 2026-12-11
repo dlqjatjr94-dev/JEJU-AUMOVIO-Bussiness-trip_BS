@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>제주 개인 일정용(1~4일차 전체) 자동차 이동 경로 쇼츠</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      background: #020617;
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+    /* 실제 모바일 쇼츠 세로 비율(9:16) 프레임: 창 크기에 맞춰 꽉 차게 스케일 */
+    .shorts-shell {
+      width: min(100vw, calc(100dvh * 9 / 16));
+      height: min(100dvh, calc(100vw * 16 / 9));
+      max-width: 520px;
+      background: #071324;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(52, 211, 153, 0.28);
+    }
+    @media (min-width: 520px) {
+      .shorts-shell {
+        border-radius: 26px;
+      }
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    #mapWrap {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 360px;
+      background: #0b2239;
+      overflow: hidden;
+    }
+    #jejuLeafletMap {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+    #terrainFallback {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 48%, #163a5f 0%, #0b2138 72%, #071526 100%);
+    }
+
+    .car-div-icon {
+      background: transparent !important;
+      border: none !important;
+      overflow: visible !important;
+    }
+    .car-unit {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      transform: translate(-22px, -22px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .car-ring {
+      position: absolute;
+      width: 40px;
+      height: 40px;
+      border-radius: 9999px;
+      background: rgba(52, 211, 153, 0.28);
+      border: 2px solid rgba(52, 211, 153, 0.8);
+      animation: carPulse 1.5s infinite ease-out;
+    }
+    .car-badge {
+      position: relative;
+      z-index: 3;
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      background: linear-gradient(135deg, #6ee7b7, #10b981);
+      border: 2.5px solid #0f172a;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 17px;
+    }
+    @keyframes carPulse {
+      0% { transform: scale(0.75); opacity: 0.9; }
+      100% { transform: scale(1.65); opacity: 0; }
+    }
+
+    .car-speech-bubble {
+      position: absolute;
+      bottom: 42px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 248px;
+      max-width: 74vw;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      border: 1.5px solid #34d399;
+      border-radius: 16px;
+      padding: 9px 11px;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+      pointer-events: none;
+      animation: bubblePop 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .car-speech-bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -8px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-width: 8px 8px 0 8px;
+      border-style: solid;
+      border-color: #34d399 transparent transparent transparent;
+    }
+    .car-speech-bubble::before {
+      content: '';
+      position: absolute;
+      bottom: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-width: 7px 7px 0 7px;
+      border-style: solid;
+      border-color: rgba(15, 23, 42, 0.96) transparent transparent transparent;
+      z-index: 1;
+    }
+    @keyframes bubblePop {
+      0% { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.94); }
+      100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    }
+
+    /* 일차 전환 시 크게 뜨는 일차 인트로 애니메이션 */
+    @keyframes dayBannerIn {
+      0% { opacity: 0; transform: scale(0.82) translateY(14px); }
+      20% { opacity: 1; transform: scale(1.03) translateY(0); }
+      80% { opacity: 1; transform: scale(1) translateY(0); }
+      100% { opacity: 0; transform: scale(0.96) translateY(-10px); }
+    }
+    .day-intro-anim {
+      animation: dayBannerIn 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 화면 녹화용 클린 모드: 상단/하단 바를 숨겨 세로 쇼츠 화면만 깔끔하게 표시 */
+    body.recording-studio {
+      background: #000000;
+    }
+    .shorts-shell.clean-record {
+      max-width: none;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .shorts-shell.clean-record header,
+    .shorts-shell.clean-record footer,
+    .shorts-shell.clean-record #storyWrap {
+      display: none !important;
+    }
+    .clean-exit-chip {
+      position: absolute;
+      bottom: 14px;
+      right: 12px;
+      z-index: 800;
+      display: none;
+    }
+    .shorts-shell.clean-record .clean-exit-chip {
+      display: inline-flex;
+    }
+  </style>
+</head>
+<body>
+  <main class="shorts-shell">
+    <!-- 상단 스토리 진행 세그먼트 바 -->
+    <div id="storyWrap" class="px-3 pt-2 pb-1 z-30 bg-slate-950/90">
+      <div id="storySegments" class="flex gap-1 w-full h-1"></div>
+    </div>
+
+    <!-- 상단 헤더 & 필터 -->
+    <header class="px-3 py-2 z-30 flex flex-col gap-1.5 bg-slate-950/92 border-b border-emerald-400/20">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-[10px] font-extrabold text-sky-300 shrink-0">
+            개인 일정용
+          </span>
+          <h1 class="text-xs font-extrabold text-white truncate">1일차 도착·파티 ~ 4일차 귀가</h1>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="cleanRecordBtn" type="button" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-[10px] font-extrabold text-rose-200">
+            녹화모드
+          </button>
+          <button id="mapStyleBtn" type="button" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-emerald-300">
+            지형/지도
+          </button>
+          <button id="speedBtn" type="button" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-amber-300">
+            1.0x
+          </button>
+          <button id="listDrawerBtn" type="button" class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-[10px] font-bold text-emerald-200">
+            목록
+          </button>
+        </div>
+      </div>
+      <!-- 일차별 필터(1~4일차) + 2일차 옵션 A/B -->
+      <div class="flex items-center justify-between gap-1.5">
+        <div id="dayFilterGroup" class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <button data-day="all" class="day-btn px-2 py-1 rounded-lg text-[10px] font-bold bg-emerald-400/25 text-emerald-200 border border-emerald-400/50 shrink-0">전체</button>
+          <button data-day="1" class="day-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-400 border border-slate-700/70 shrink-0">1일차</button>
+          <button data-day="2" class="day-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-400 border border-slate-700/70 shrink-0">2일차</button>
+          <button data-day="3" class="day-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-400 border border-slate-700/70 shrink-0">3일차</button>
+          <button data-day="4" class="day-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-400 border border-slate-700/70 shrink-0">4일차</button>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0 bg-slate-900 p-0.5 rounded-lg border border-amber-400/30">
+          <button id="optABtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-400 text-slate-950">
+            옵션A
+          </button>
+          <button id="optBBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-300 hover:text-white">
+            옵션B
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 중앙 제주도 지형 지도 + 자동차 말풍선 영역 -->
+    <div id="mapWrap">
+      <svg id="terrainFallback" viewBox="0 0 400 320" preserveAspectRatio="xMidYMid slice">
+        <path d="M 42 178 C 40 152, 62 124, 96 104 C 132 84, 182 76, 232 82 C 284 88, 336 108, 358 136 C 372 154, 366 180, 344 202 C 316 230, 266 250, 210 256 C 152 262, 94 246, 62 216 C 48 203, 44 190, 42 178 Z"
+          fill="#143658" stroke="#34d399" stroke-width="2" stroke-opacity="0.5" />
+        <ellipse cx="202" cy="166" rx="66" ry="36" fill="none" stroke="#6ee7b7" stroke-opacity="0.25" stroke-width="1.2" stroke-dasharray="4 4" />
+        <ellipse cx="202" cy="166" rx="40" ry="22" fill="none" stroke="#a7f3d0" stroke-opacity="0.35" stroke-width="1.2" />
+        <polygon points="202,150 192,166 212,166" fill="#64748b" opacity="0.7" />
+        <text x="202" y="178" text-anchor="middle" fill="#cbd5e1" font-size="9" font-weight="700">한라산 1,947m</text>
+      </svg>
+
+      <div id="jejuLeafletMap"></div>
+
+      <!-- 일차 전환 시 크게 뜨는 일차 인트로 카드 -->
+      <div id="dayIntroOverlay" class="hidden absolute inset-0 z-[750] pointer-events-none flex items-center justify-center bg-slate-950/55 backdrop-blur-[2px] px-6">
+        <div id="dayIntroCard" class="w-full max-w-[300px] rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 border-2 border-emerald-400 p-6 text-center shadow-2xl">
+          <div id="dayIntroSub" class="text-xs font-extrabold tracking-widest uppercase text-emerald-300 mb-1.5">
+            2026.12.18(금) · DAY 1
+          </div>
+          <div id="dayIntroTitle" class="text-4xl font-extrabold text-white tracking-tight mb-2">
+            1일차
+          </div>
+          <div id="dayIntroDesc" class="text-sm font-bold text-amber-200 bg-slate-950/75 border border-amber-400/30 rounded-2xl py-2 px-3">
+            제주 도착 · 숙소 이동 · 게하 파티
+          </div>
+        </div>
+      </div>
+
+      <div class="absolute top-2.5 left-3 right-3 z-[500] pointer-events-none flex flex-col gap-1.5">
+        <div class="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-emerald-400/30 shadow-lg">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+            <span id="statusText" class="text-[11px] font-bold text-white truncate">1일차 제주 도착 · 말풍선을 확인하세요</span>
+          </div>
+          <span id="stepCounter" class="text-[11px] font-extrabold text-amber-300 shrink-0 ml-2">1/36</span>
+        </div>
+        <div class="h-1 w-full rounded-full bg-slate-900/80 overflow-hidden">
+          <div id="dwellBar" class="h-full bg-gradient-to-r from-emerald-400 to-amber-400 w-0"></div>
+        </div>
+      </div>
+
+      <!-- 녹화모드에서 컨트롤을 다시 띄우는 복귀 버튼 -->
+      <button id="exitCleanBtn" type="button" class="clean-exit-chip items-center gap-1 px-3 py-1.5 rounded-full bg-slate-950/85 hover:bg-slate-900 text-amber-300 border border-amber-400/40 text-[11px] font-extrabold shadow-lg backdrop-blur-md">
+        <span>🎛️</span><span>컨트롤 보이기</span>
+      </button>
+    </div>
+
+    <!-- 하단 미디어 컨트롤 바 -->
+    <footer class="px-3 py-2.5 z-30 bg-slate-950 border-t border-slate-800 grid grid-cols-4 gap-2">
+      <button id="prevBtn" type="button" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1">
+        <span>⏮</span><span>이전</span>
+      </button>
+      <button id="playPauseBtn" type="button" class="col-span-2 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 active:scale-95 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md">
+        <span id="playPauseIcon">⏸</span>
+        <span id="playPauseLabel">일시정지</span>
+      </button>
+      <button id="nextBtn" type="button" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1">
+        <span>다음</span><span>⏭</span>
+      </button>
+    </footer>
+
+    <!-- 전체 목록 모달 -->
+    <div id="listModal" class="hidden absolute inset-0 z-[1000] bg-slate-950/95 backdrop-blur-md flex flex-col">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div>
+          <h2 class="text-sm font-extrabold text-white">개인 일정용(1~4일차 전체) 타임라인</h2>
+          <p class="text-[11px] text-emerald-300">항목을 누르면 자동차가 해당 위치로 이동합니다</p>
+        </div>
+        <button id="closeModalBtn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+          닫기 ✕
+        </button>
+      </div>
+      <div id="modalList" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+    </div>
+  </main>
+
+  <script>
+    const LATLNG = {
+      airport:      [33.5066, 126.4929],
+      kimgun:       [33.5138, 126.4725],
+      rentcar:      [33.4958, 126.5015],
+      eorimok:      [33.3906, 126.4945],
+      hallasan:     [33.3617, 126.5292],
+      jejucity:     [33.4996, 126.5312],
+      dongmun:      [33.5127, 126.5280],
+      neulbom:      [33.4756, 126.4864],
+      hyeopjaeStay: [33.3941, 126.2397],
+      hyeopjaePub:  [33.3935, 126.2412],
+      aewolRamen:   [33.4626, 126.3106],
+      randys:       [33.4607, 126.3228],
+      saebyeol:     [33.3652, 126.3578],
+      beonne:       [33.2415, 126.3642],
+      sosaek:       [33.2389, 126.3156],
+      olleMarket:   [33.2491, 126.5625],
+      seogwipoStay: [33.2512, 126.5648],
+      sanji:        [33.2528, 126.5082],
+      camellia:     [33.2964, 126.6345],
+      chinbong:     [33.2852, 126.5784],
+      saryeoni:     [33.4167, 126.6333],
+      deungma:      [33.4988, 126.5401]
+    };
+
+    // 개인 일정용: 1일차 도착 ~ 4일차 귀가 전체 경로
+    const PERSONAL_ITINERARY = [
+      // 1일차 (12/18 금)
+      { day: 1, date: '12/18(금)', daySummary: '제주 도착 · 숙소 이동 · 게하 파티', time: '18:00~19:10', title: '제주공항 도착', latlng: LATLNG.airport, task: '제주 도착 및 3박 4일 여행 시작', meta: '체류 70분', cost: '별도', option: 'ALL' },
+      { day: 1, date: '12/18(금)', daySummary: '제주 도착 · 숙소 이동 · 게하 파티', time: '19:30~20:00', title: '김군빌리지게스트하우스 이동', latlng: LATLNG.kimgun, task: '택시 이동 및 체크인', meta: '이동 30분', cost: '35,000원', option: 'ALL' },
+      { day: 1, date: '12/18(금)', daySummary: '제주 도착 · 숙소 이동 · 게하 파티', time: '20:00~23:00', title: '김군빌리지게스트하우스 파티', latlng: LATLNG.kimgun, task: '게스트하우스 파티 참석 및 휴식', meta: '체류 3시간', cost: '30,000원', option: 'ALL' },
+
+      // 2일차 (12/19 토) - 한라산 어리목 등반 · 동문시장 · 공항 픽업 합류
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '08:00~08:30', title: '김군빌리지게스트하우스 기상', latlng: LATLNG.kimgun, task: '기상 및 산행 출발 준비', meta: '체류 30분', cost: '0원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '09:00~09:30', title: '뉴대한렌트카 차량 인수', latlng: LATLNG.rentcar, task: '연미길 35에서 렌터카 대여', meta: '체류 30분', cost: '렌트 별도', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '09:30~10:10', title: '어리목탐방안내소 이동', latlng: LATLNG.eorimok, task: '1100도로 따라 어리목 입구 이동', meta: '이동 40분', cost: '0원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '10:10~17:30', title: '한라산 어리목코스 등반', latlng: LATLNG.hallasan, task: '어리목코스 등반 및 하산', meta: '체류/산행 7시간 20분', cost: '0원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '17:30~18:10', title: '제주시내 하산 복귀', latlng: LATLNG.jejucity, task: '하산 후 제주시내로 이동', meta: '이동 40분', cost: '0원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '18:10~18:50', title: '제주 동문시장 이동', latlng: LATLNG.dongmun, task: '저녁 요기 위해 동문시장 이동', meta: '이동 40분', cost: '0원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '18:50~19:40', title: '제주 동문시장 주전부리', latlng: LATLNG.dongmun, task: '동문시장 주전부리 식사', meta: '체류 50분', cost: '15,000원', option: 'ALL' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '19:40~20:00', title: '제주공항 동료 픽업', latlng: LATLNG.airport, task: '동료 3명 공항 픽업 및 합류', meta: '이동 20분', cost: '0원', option: 'ALL' },
+
+      // 2일차 선택지 A
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '20:00~21:00', title: '협재 숙소 이동 (협재4길 1-1)', latlng: LATLNG.hyeopjaeStay, task: '협재 숙소로 이동', meta: '이동 60분', cost: '0원', option: 'A' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '21:00~21:30', title: '협재 숙소 재정비', latlng: LATLNG.hyeopjaeStay, task: '체크인 후 짐 정리 및 재정비', meta: '체류 30분', cost: '0원', option: 'A' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '21:30~23:00', title: '협재술집1번가 협제라면상회', latlng: LATLNG.hyeopjaePub, task: '협재리 1728에서 저녁 식사 & 술', meta: '체류 90분', cost: '40,000원', option: 'A' },
+
+      // 2일차 선택지 B
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '20:30~22:00', title: '늘봄흑돼지 (한라대학로 12)', latlng: LATLNG.neulbom, task: '늘봄흑돼지 저녁 식사', meta: '체류 90분', cost: '45,000원', option: 'B' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '22:00~23:00', title: '협재 숙소 이동 (협재4길 1-1)', latlng: LATLNG.hyeopjaeStay, task: '식사 후 협재 숙소 이동', meta: '이동 60분', cost: '0원', option: 'B' },
+      { day: 2, date: '12/19(토)', daySummary: '한라산 어리목 등반 · 동문시장 · 공항 픽업', time: '23:00~24:00', title: '협재술집1번가 협제라면상회', latlng: LATLNG.hyeopjaePub, task: '협재리 1728에서 식사 & 술', meta: '체류 60분', cost: '30,000원', option: 'B' },
+
+      // 3일차 (12/20 일)
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '00:00~09:00', title: '협재 숙소 취침 및 기상', latlng: LATLNG.hyeopjaeStay, task: '숙소 휴식 및 기상', meta: '숙박/기상', cost: '0원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '09:00~09:30', title: '애월 이동', latlng: LATLNG.aewolRamen, task: '협재에서 애월 해안으로 이동', meta: '이동 30분', cost: '0원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '09:30~10:00', title: '제주와함께라면', latlng: LATLNG.aewolRamen, task: '해물라면 아침 식사', meta: '체류 30분', cost: '11,000원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '10:00~11:30', title: '랜디스 도넛 & 한담해안산책로', latlng: LATLNG.randys, task: '한담해안산책로 산책 및 도넛', meta: '체류 90분', cost: '10,000원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '11:30~12:00', title: '새별오름 이동', latlng: LATLNG.saebyeol, task: '새별오름으로 이동', meta: '이동 30분', cost: '0원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '12:00~13:30', title: '새별오름 등반', latlng: LATLNG.saebyeol, task: '새별오름 등반 및 주변 구경', meta: '체류 90분', cost: '0원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '13:30~15:00', title: '번네식당', latlng: LATLNG.beonne, task: '갈치조림 식사 (중자 2인분 기준)', meta: '이동 30분 포함', cost: '12,000원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '15:00~16:30', title: '소색채본', latlng: LATLNG.sosaek, task: '카페 휴식 및 산방산 구경', meta: '이동 15분 포함', cost: '10,000원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '16:30~18:20', title: '서귀포올레시장', latlng: LATLNG.olleMarket, task: '시장 구경 및 회·야식 장보기', meta: '이동 40분 포함', cost: '40,000원', option: 'ALL' },
+      { day: 3, date: '12/20(일)', daySummary: '애월 · 새별오름 · 갈치조림 · 산방산 · 올레시장', time: '18:20~23:00', title: '서귀포 숙소 (태평로431번길 3)', latlng: LATLNG.seogwipoStay, task: '숙소 이동 및 시내 구경·휴식', meta: '이동 3분 포함', cost: '0원', option: 'ALL' },
+
+      // 4일차 (12/21 월)
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '10:00~11:00', title: '산지해장국', latlng: LATLNG.sanji, task: '아침 해장국 식사', meta: '체류 60분', cost: '11,000원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '11:00~13:00', title: '동백포레스트', latlng: LATLNG.camellia, task: '동백꽃 군락지 구경 및 사진', meta: '이동 30분 포함', cost: '7,000원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '13:00~14:30', title: '친봉산장', latlng: LATLNG.chinbong, task: '산장 카페 휴식 및 음료', meta: '이동 10분 포함', cost: '10,000원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '14:30~16:30', title: '사려니숲길', latlng: LATLNG.saryeoni, task: '삼나무 숲길 산책', meta: '이동 30분 포함', cost: '0원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '16:30~18:00', title: '등마식당', latlng: LATLNG.deungma, task: '저녁 식사', meta: '이동 30분 포함', cost: '10,000원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '18:00~19:30', title: '동문시장', latlng: LATLNG.dongmun, task: '동문시장 구경 및 쇼핑', meta: '이동 10분 포함', cost: '15,000원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '19:30~20:00', title: '제주시내 버퍼', latlng: LATLNG.jejucity, task: '제주시내 여유 시간', meta: '체류 30분', cost: '0원', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '20:00~21:00', title: '뉴대한렌트카 반납 & 공항 이동', latlng: LATLNG.rentcar, task: '렌터카 반납 후 공항 이동', meta: '이동/반납 60분', cost: '주유 별도', option: 'ALL' },
+      { day: 4, date: '12/21(월)', daySummary: '산지해장국 · 동백포레스트 · 친봉산장 · 사려니숲길 · 귀가', time: '21:00~23:00', title: '제주공항 귀가', latlng: LATLNG.airport, task: '항공 탑승 및 귀가 완료', meta: '귀가 일정', cost: '완료', option: 'ALL' }
+    ];
+
+    const map = L.map('jejuLeafletMap', {
+      center: [33.385, 126.53],
+      zoom: 10,
+      minZoom: 9,
+      maxZoom: 16,
+      zoomControl: false,
+      attributionControl: false
+    });
+
+    const topoLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 16
+    });
+    const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 17
+    });
+
+    let usingTopo = true;
+    topoLayer.addTo(map);
+
+    const fullLine = L.polyline([], { color: '#94a3b8', weight: 2.5, dashArray: '5,6', opacity: 0.75 }).addTo(map);
+    const traveledLine = L.polyline([], { color: '#34d399', weight: 4, opacity: 0.95 }).addTo(map);
+    const activeLegLine = L.polyline([], { color: '#fbbf24', weight: 5, opacity: 1 }).addTo(map);
+    const pinGroup = L.layerGroup().addTo(map);
+
+    function createCarDivIcon(stop, isArrived) {
+      const bubbleHtml = isArrived ? `
+        <div class="car-speech-bubble">
+          <div class="flex items-center justify-between gap-1 text-[10px] font-extrabold text-emerald-300 mb-0.5">
+            <span>${stop.date} · ${stop.time}</span>
+            <span class="text-amber-300">1인 ${stop.cost}</span>
+          </div>
+          <div class="text-xs font-extrabold text-white leading-snug mb-0.5">${stop.title}</div>
+          <div class="text-[11px] text-slate-200 leading-tight mb-1">${stop.task}</div>
+          <div class="text-[10px] font-semibold text-sky-300">⏱️ ${stop.meta}</div>
+        </div>
+      ` : `
+        <div class="car-speech-bubble" style="border-color:#fbbf24; width:190px; padding:6px 9px;">
+          <div class="text-[10px] font-bold text-amber-300">🚗 이동 중 · ${stop.meta}</div>
+          <div class="text-[11px] font-extrabold text-white truncate">${stop.title}</div>
+        </div>
+      `;
+
+      return L.divIcon({
+        className: 'car-div-icon',
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
+        html: `
+          <div class="car-unit">
+            ${bubbleHtml}
+            <span class="car-ring"></span>
+            <span class="car-badge">🚗</span>
+          </div>
+        `
+      });
+    }
+
+    const carMarker = L.marker(LATLNG.airport, {
+      icon: createCarDivIcon(PERSONAL_ITINERARY[0], true),
+      zIndexOffset: 900
+    }).addTo(map);
+
+    const state = {
+      option: 'A',
+      day: 'all',
+      idx: 0,
+      isPlaying: true,
+      phase: 'dayIntro',
+      elapsed: 0,
+      speed: 1.0,
+      lastTs: null
+    };
+
+    const DAY_INTRO_MS = 1450;
+    const DRIVE_MS = 1400;
+    const DWELL_MS = 2600;
+
+    function getStops() {
+      return PERSONAL_ITINERARY.filter(item => {
+        if (item.option !== 'ALL' && item.option !== state.option) return false;
+        if (state.day !== 'all' && String(item.day) !== state.day) return false;
+        return true;
+      });
+    }
+
+    function renderPinsAndLines(stops) {
+      pinGroup.clearLayers();
+      const coords = stops.map(s => s.latlng);
+      fullLine.setLatLngs(coords);
+
+      const seen = new Set();
+      stops.forEach((s, i) => {
+        const key = `${s.latlng[0].toFixed(4)},${s.latlng[1].toFixed(4)}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        const dot = L.circleMarker(s.latlng, {
+          radius: 5,
+          color: '#0f172a',
+          weight: 2,
+          fillColor: '#34d399',
+          fillOpacity: 1
+        }).addTo(pinGroup);
+
+        // 상시 라벨을 띄우지 않아 자동차 말풍선이 목적지 네임카드에 가려지지 않도록 유지
+        dot.on('click', () => jumpTo(i));
+      });
+
+      if (coords.length > 0) {
+        map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 11 });
+      }
+    }
+
+    function renderSegments(stops) {
+      const box = document.getElementById('storySegments');
+      box.innerHTML = '';
+      stops.forEach((_, i) => {
+        const seg = document.createElement('div');
+        seg.className = 'flex-1 h-full rounded-full bg-slate-800 overflow-hidden';
+        const fill = document.createElement('div');
+        fill.id = `seg_${i}`;
+        fill.className = 'h-full bg-emerald-400';
+        fill.style.width = i < state.idx ? '100%' : '0%';
+        seg.appendChild(fill);
+        box.appendChild(seg);
+      });
+    }
+
+    function syncCarBubble(stops, isArrived) {
+      const stop = stops[state.idx];
+      if (!stop) return;
+      carMarker.setIcon(createCarDivIcon(stop, isArrived));
+      document.getElementById('stepCounter').textContent = `${state.idx + 1}/${stops.length}`;
+      const statusDot = document.getElementById('statusDot');
+      const statusText = document.getElementById('statusText');
+      if (isArrived) {
+        statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0';
+        statusText.textContent = `도착 정지 · ${stop.title}`;
+      } else {
+        statusDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0';
+        statusText.textContent = `주행 중 → ${stop.title}`;
+      }
+    }
+
+    function jumpTo(targetIdx) {
+      const stops = getStops();
+      if (!stops.length) return;
+      const prevDay = stops[state.idx] ? stops[state.idx].day : null;
+      state.idx = Math.max(0, Math.min(targetIdx, stops.length - 1));
+      const curr = stops[state.idx];
+
+      if (curr.day !== prevDay || targetIdx === 0) {
+        state.phase = 'dayIntro';
+        state.elapsed = 0;
+        triggerDayIntro(curr);
+      } else {
+        hideDayIntro();
+        state.phase = 'dwell';
+        state.elapsed = 0;
+      }
+
+      renderSegments(stops);
+      traveledLine.setLatLngs(stops.slice(0, state.idx + 1).map(s => s.latlng));
+      activeLegLine.setLatLngs([]);
+      document.getElementById('dwellBar').style.width = '0%';
+      syncCarBubble(stops, true);
+      map.panTo(curr.latlng, { animate: true, duration: 0.35 });
+    }
+
+    let dayIntroTimer = null;
+
+    function hideDayIntro() {
+      if (dayIntroTimer) {
+        clearTimeout(dayIntroTimer);
+        dayIntroTimer = null;
+      }
+      const overlay = document.getElementById('dayIntroOverlay');
+      const card = document.getElementById('dayIntroCard');
+      if (overlay) overlay.classList.add('hidden');
+      if (card) card.classList.remove('day-intro-anim');
+    }
+
+    function triggerDayIntro(stop) {
+      if (!stop) return;
+      hideDayIntro();
+      const overlay = document.getElementById('dayIntroOverlay');
+      const card = document.getElementById('dayIntroCard');
+      const subEl = document.getElementById('dayIntroSub');
+      const titleEl = document.getElementById('dayIntroTitle');
+      const descEl = document.getElementById('dayIntroDesc');
+
+      if (subEl) subEl.textContent = `2026.${stop.date} · DAY ${stop.day}`;
+      if (titleEl) titleEl.textContent = `${stop.day}일차`;
+      if (descEl) descEl.textContent = stop.daySummary || stop.task;
+
+      if (overlay && card) {
+        overlay.classList.remove('hidden');
+        void card.offsetWidth;
+        card.classList.add('day-intro-anim');
+        dayIntroTimer = setTimeout(() => {
+          hideDayIntro();
+        }, DAY_INTRO_MS);
+      }
+    }
+
+    function tick(ts) {
+      if (!state.lastTs) state.lastTs = ts;
+      const dt = ts - state.lastTs;
+      state.lastTs = ts;
+
+      const stops = getStops();
+      if (state.isPlaying && stops.length > 0) {
+        state.elapsed += dt;
+        const curr = stops[state.idx];
+        const prev = state.idx > 0 ? stops[state.idx - 1] : curr;
+
+        if (state.phase === 'dayIntro') {
+          const introDur = DAY_INTRO_MS / state.speed;
+          document.getElementById('statusText').textContent = `${curr.day}일차(${curr.date}) 일정 시작!`;
+          if (state.elapsed >= introDur) {
+            hideDayIntro();
+            state.phase = 'dwell';
+            state.elapsed = 0;
+            syncCarBubble(stops, true);
+          }
+        } else if (state.phase === 'driving') {
+          const dur = DRIVE_MS / state.speed;
+          const rawT = Math.min(1, state.elapsed / dur);
+          const easeT = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+          const lat = prev.latlng[0] + (curr.latlng[0] - prev.latlng[0]) * easeT;
+          const lng = prev.latlng[1] + (curr.latlng[1] - prev.latlng[1]) * easeT;
+          carMarker.setLatLng([lat, lng]);
+          activeLegLine.setLatLngs([prev.latlng, [lat, lng]]);
+          document.getElementById('dwellBar').style.width = '0%';
+
+          const segEl = document.getElementById(`seg_${state.idx}`);
+          if (segEl) segEl.style.width = `${Math.round(rawT * 45)}%`;
+
+          if (rawT >= 1) {
+            state.phase = 'dwell';
+            state.elapsed = 0;
+            carMarker.setLatLng(curr.latlng);
+            activeLegLine.setLatLngs([]);
+            traveledLine.setLatLngs(stops.slice(0, state.idx + 1).map(s => s.latlng));
+            syncCarBubble(stops, true);
+            map.panTo(curr.latlng, { animate: true, duration: 0.35 });
+          }
+        } else {
+          const dur = DWELL_MS / state.speed;
+          const dwellT = Math.min(1, state.elapsed / dur);
+          document.getElementById('dwellBar').style.width = `${Math.round(dwellT * 100)}%`;
+
+          const segEl = document.getElementById(`seg_${state.idx}`);
+          if (segEl) segEl.style.width = `${45 + Math.round(dwellT * 55)}%`;
+
+          if (dwellT >= 1) {
+            if (state.idx < stops.length - 1) {
+              if (segEl) segEl.style.width = '100%';
+              const oldDay = curr.day;
+              state.idx += 1;
+              const nextStop = stops[state.idx];
+
+              if (nextStop.day !== oldDay) {
+                state.phase = 'dayIntro';
+                state.elapsed = 0;
+                carMarker.setLatLng(nextStop.latlng);
+                activeLegLine.setLatLngs([]);
+                traveledLine.setLatLngs(stops.slice(0, state.idx + 1).map(s => s.latlng));
+                syncCarBubble(stops, true);
+                map.panTo(nextStop.latlng, { animate: true, duration: 0.35 });
+                triggerDayIntro(nextStop);
+              } else {
+                const sameSpot = (curr.latlng[0] === nextStop.latlng[0] && curr.latlng[1] === nextStop.latlng[1]);
+                if (sameSpot) {
+                  state.phase = 'dwell';
+                  state.elapsed = 0;
+                  syncCarBubble(stops, true);
+                } else {
+                  state.phase = 'driving';
+                  state.elapsed = 0;
+                  syncCarBubble(stops, false);
+                }
+              }
+            } else {
+              state.isPlaying = false;
+              updatePlayUi();
+              document.getElementById('statusText').textContent = '🏁 1~4일차 개인 일정 주행 완료!';
+            }
+          }
+        }
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    function updatePlayUi() {
+      document.getElementById('playPauseIcon').textContent = state.isPlaying ? '⏸' : '▶️';
+      document.getElementById('playPauseLabel').textContent = state.isPlaying ? '일시정지' : '계속 재생';
+    }
+
+    document.getElementById('mapStyleBtn').addEventListener('click', () => {
+      if (usingTopo) {
+        map.removeLayer(topoLayer);
+        streetLayer.addTo(map);
+        usingTopo = false;
+      } else {
+        map.removeLayer(streetLayer);
+        topoLayer.addTo(map);
+        usingTopo = true;
+      }
+    });
+
+    document.getElementById('optABtn').addEventListener('click', () => {
+      state.option = 'A';
+      document.getElementById('optABtn').className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-400 text-slate-950';
+      document.getElementById('optBBtn').className = 'px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-300 hover:text-white';
+      const stops = getStops();
+      renderPinsAndLines(stops);
+      jumpTo(state.idx);
+    });
+
+    document.getElementById('optBBtn').addEventListener('click', () => {
+      state.option = 'B';
+      document.getElementById('optBBtn').className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-400 text-slate-950';
+      document.getElementById('optABtn').className = 'px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-300 hover:text-white';
+      const stops = getStops();
+      renderPinsAndLines(stops);
+      jumpTo(state.idx);
+    });
+
+    document.querySelectorAll('.day-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.day = btn.dataset.day;
+        document.querySelectorAll('.day-btn').forEach(b => {
+          b.className = b.dataset.day === state.day
+            ? 'day-btn px-2 py-1 rounded-lg text-[10px] font-bold bg-emerald-400/25 text-emerald-200 border border-emerald-400/50 shrink-0'
+            : 'day-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-400 border border-slate-700/70 shrink-0';
+        });
+        const stops = getStops();
+        renderPinsAndLines(stops);
+        state.isPlaying = true;
+        updatePlayUi();
+        jumpTo(0);
+      });
+    });
+
+    const SPEEDS = [1.0, 1.5, 2.0];
+    document.getElementById('speedBtn').addEventListener('click', (e) => {
+      state.speed = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
+      e.target.textContent = `${state.speed.toFixed(1)}x`;
+    });
+
+    document.getElementById('playPauseBtn').addEventListener('click', () => {
+      const stops = getStops();
+      if (!state.isPlaying && state.idx >= stops.length - 1 && state.phase === 'dwell') {
+        state.isPlaying = true;
+        updatePlayUi();
+        jumpTo(0);
+        return;
+      }
+      state.isPlaying = !state.isPlaying;
+      updatePlayUi();
+    });
+
+    document.getElementById('prevBtn').addEventListener('click', () => jumpTo(state.idx - 1));
+    document.getElementById('nextBtn').addEventListener('click', () => jumpTo(state.idx + 1));
+
+    document.getElementById('listDrawerBtn').addEventListener('click', () => {
+      const stops = getStops();
+      const listEl = document.getElementById('modalList');
+      listEl.innerHTML = '';
+      stops.forEach((s, i) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `w-full text-left p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+          i === state.idx ? 'bg-emerald-500/20 border-emerald-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
+        }`;
+        item.innerHTML = `
+          <div class="min-w-0">
+            <div class="text-[10px] font-bold text-amber-300">${s.date} · ${s.time} (${s.meta})</div>
+            <div class="text-xs font-extrabold text-white truncate">${s.title}</div>
+            <div class="text-[11px] text-slate-400 truncate">${s.task}</div>
+          </div>
+          <span class="text-[10px] font-bold text-emerald-300 shrink-0">${s.cost}</span>
+        `;
+        item.addEventListener('click', () => {
+          document.getElementById('listModal').classList.add('hidden');
+          jumpTo(i);
+        });
+        listEl.appendChild(item);
+      });
+      document.getElementById('listModal').classList.remove('hidden');
+    });
+
+    document.getElementById('closeModalBtn').addEventListener('click', () => {
+      document.getElementById('listModal').classList.add('hidden');
+    });
+
+    // 화면 녹화 시 UI 바를 숨겨 영상 화면만 깔끔하게 보여주는 토글
+    const shellEl = document.querySelector('.shorts-shell');
+    function setCleanRecordMode(enabled) {
+      if (!shellEl) return;
+      document.body.classList.toggle('recording-studio', enabled);
+      shellEl.classList.toggle('clean-record', enabled);
+      setTimeout(() => map.invalidateSize(), 140);
+    }
+    document.getElementById('cleanRecordBtn').addEventListener('click', () => setCleanRecordMode(true));
+    document.getElementById('exitCleanBtn').addEventListener('click', () => setCleanRecordMode(false));
+
+    window.addEventListener('load', () => {
+      const stops = getStops();
+      renderPinsAndLines(stops);
+      jumpTo(0);
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
